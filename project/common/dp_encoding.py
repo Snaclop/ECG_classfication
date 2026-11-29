@@ -1,31 +1,11 @@
-"""Derived Peak encoding"""
+"""First-order Derived Peak events computed on an already smoothed waveform."""
 import numpy as np
 
 
-def encode_dp1(waveform):
-    """Encode [lead, time] without smoothing; retain the original sample positions.
-
-    Use d[t] = x[t] - x[t-1]. A nonpositive-to-positive transition emits +1;
-    a nonnegative-to-negative transition emits -1. Zero derivatives participate
-    in these comparisons.
-    """
-    return _encode(waveform, order=1)
-
-
-def encode_dp2(waveform):
-    """Encode crossings of the waveform's second difference without smoothing.
-
-    Use d2[t] = (x[t]-x[t-1]) - (x[t-1]-x[t-2]). The first three samples
-    lack two valid second differences and are set to zero.
-    """
-    return _encode(waveform, order=2)
-
-
-def _encode(waveform, order):
-    x = np.asarray(waveform, dtype=np.float64)
-    delta = np.diff(x, n=order, axis=1)
+def encode_dp1(smoothed):
+    delta = np.diff(smoothed.astype(np.float64), axis=1)
     positive = (delta[:, 1:] > 0) & (delta[:, :-1] <= 0)
     negative = (delta[:, 1:] < 0) & (delta[:, :-1] >= 0)
-    encoded = np.zeros(x.shape, dtype=np.int8)
-    encoded[:, order + 1:] = positive.astype(np.int8) - negative.astype(np.int8)
-    return encoded
+    events = np.zeros(smoothed.shape, dtype=np.int8)
+    events[:, 2:] = positive.astype(np.int8) - negative.astype(np.int8)
+    return events

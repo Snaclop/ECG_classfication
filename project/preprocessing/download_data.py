@@ -1,104 +1,52 @@
-"""Download PTB-XL and the three NSTDB noise records used by this project."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+"""Fetch the official PTB-XL 500 Hz records and the two-channel NSTDB bw recording."""
 import shutil
+import tempfile
 import urllib.request
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PTB_URL = "https://physionet.org/content/ptb-xl/get-zip/1.0.3/"
+NOISE_URL = "https://physionet.org/files/nstdb/1.0.0"
+METADATA = {"LICENSE.txt", "ptbxl_database.csv", "scp_statements.csv"}
 
 
-def fetch(url, target):
-    request = urllib.request.Request(url, headers={"User-Agent": "ECG-course-project/1.0"})
-    with urllib.request.urlopen(request, timeout=60) as response, target.open("wb") as output:
-        shutil.copyfileobj(response, output)
-
-
-def fetch_parallel(url, partial, workers):
-    request = urllib.request.Request(url, headers={
-        "Range": "bytes=0-0", "User-Agent": "ECG-course-project/1.0",
-    })
-    with urllib.request.urlopen(request, timeout=60) as response:
-        total = int(response.headers["Content-Range"].rsplit("/", 1)[1])
-    chunk_size = 8 * 1024 * 1024
-    parts = partial.with_suffix(".parts")
-    parts.mkdir(exist_ok=True)
-    ranges = [(i, start, min(start + chunk_size, total) - 1)
-              for i, start in enumerate(range(0, total, chunk_size))]
-
-    def chunk(item):
-        i, start, end = item
-        path = parts / f"{i:05d}"
-        if path.exists():
-            return
-        temporary = path.with_suffix(".part")
-        request = urllib.request.Request(url, headers={
-            "Range": f"bytes={start}-{end}", "User-Agent": "ECG-course-project/1.0",
-        })
-        with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
-            shutil.copyfileobj(response, output)
-        temporary.replace(path)
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for count, future in enumerate(as_completed([pool.submit(chunk, item) for item in ranges]), 1):
-            future.result()
-            if count % 5 == 0 or count == len(ranges):
-                print(f"Downloaded chunks {count}/{len(ranges)}", flush=True)
-    with partial.open("wb") as output:
-        for i, _, _ in ranges:
-            with (parts / f"{i:05d}").open("rb") as source:
-                shutil.copyfileobj(source, output)
-
-
-def download_ptb(url, version, workers):
-    archives = ROOT / "data/archives"
-    archives.mkdir(parents=True, exist_ok=True)
-    archive = archives / f"ptb-xl-{version}.zip"
-    if not archive.exists():
-        partial = archive.with_suffix(".zip.part")
-        fetch_parallel(url, partial, workers)
-        partial.replace(archive)
-    destination = ROOT / "data/raw" / f"ptb-xl-{version}"
-    destination.mkdir(parents=True, exist_ok=False)
-    with zipfile.ZipFile(archive) as zipped:
-        # The official archive has one descriptive top-level directory.
-        for count, member in enumerate(zipped.infolist(), 1):
-            if member.is_dir():
-                continue
-            relative = member.filename.split("/", 1)[1]
-            target = destination / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with zipped.open(member) as source, target.open("wb") as output:
-                shutil.copyfileobj(source, output)
-            if count % 10000 == 0:
-                print(f"Extracted {count} members", flush=True)
-    print(f"PTB-XL: {destination}", flush=True)
-
-
-def download_noise(url, version, workers):
-    destination = ROOT / "data/raw" / f"nstdb-{version}"
-    destination.mkdir(parents=True, exist_ok=False)
-    names = [f"{name}.{ext}" for name in ("bw", "ma", "em") for ext in ("hea", "dat")]
-
-    def one(name):
-        target = destination / name
-        partial = target.with_suffix(target.suffix + ".part")
-        fetch(f"{url}/{name}", partial)
-        partial.replace(target)
-        print(f"Downloaded NSTDB {name}", flush=True)
-
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(one, names))
+def fetch(url, path):
+    req = urllib.request.Request(url, headers={"User-Agent": "ECG-course-project/1.0"})
+    with urllib.request.urlopen(req, timeout=120) as response, path.open("wb") as target:
+        shutil.copyfileobj(response, target)
 
 
 def main():
-    ptb_url = "https://physionet.org/content/ptb-xl/get-zip/1.0.3/"
-    ptb_version = "1.0.3"
-    noise_url = "https://physionet.org/files/nstdb/1.0.0"
-    noise_version = "1.0.0"
-    workers = 8
-    download_ptb(ptb_url, ptb_version, workers)
-    download_noise(noise_url, noise_version, workers)
+    raw = ROOT / "data/raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    ptb = raw / "ptb-xl-1.0.3"
+    if not ptb.is_dir():
+        with tempfile.TemporaryDirectory(dir=raw) as tmp:
+            work = Path(tmp)
+            archive = work / "source.zip"
+            fetch(PTB_URL, archive)
+            with zipfile.ZipFile(archive) as source:
+                for member in source.infolist():
+                    parts = member.filename.split("/")[1:]
+                    if member.is_dir() or not parts or ".." in parts:
+                        continue
+                    if parts[0] != "records500" and "/".join(parts) not in METADATA:
+                        continue
+                    dest = work.joinpath(ptb.name, *parts)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with source.open(member) as src, dest.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            (work / ptb.name).rename(ptb)
+    noise = raw / "nstdb-1.0.0"
+    noise.mkdir(exist_ok=True)
+    for name in ("bw.hea", "bw.dat"):
+        dest = noise / name
+        if not dest.is_file():
+            partial = dest.with_suffix(dest.suffix + ".part")
+            fetch(f"{NOISE_URL}/{name}", partial)
+            partial.replace(dest)
+    print(f"Data sources: {ptb}, {noise}")
 
 
 if __name__ == "__main__":

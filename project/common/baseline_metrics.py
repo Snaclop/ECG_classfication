@@ -1,8 +1,22 @@
 """Multilabel metrics and validation-only threshold fitting."""
 import numpy as np
-from sklearn.metrics import average_precision_score, f1_score, roc_auc_score
+from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
 
 from common.baseline_data import CLASSES
+
+
+def format_class_report(report, thresholds=None):
+    keys = ("auroc", "ap", "f1", "precision", "recall")
+    header = f"{'label':<8}" + "".join(f"{key.upper():>11}" for key in keys)
+    lines = [header + ("  threshold" if thresholds is not None else "")]
+    for index, label in enumerate([*CLASSES, "macro"]):
+        values = report["macro"] if label == "macro" else report["per_class"][label]
+        fields = ["N/A" if values[k] is None else f"{values[k]:.4f}" for k in keys]
+        line = f"{label:<8}" + "".join(f"{field:>11}" for field in fields)
+        if thresholds is not None and label != "macro":
+            line += f"{thresholds[index]:11.2f}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def classification_metrics(labels, probabilities, thresholds=0.5):
@@ -17,13 +31,15 @@ def classification_metrics(labels, probabilities, thresholds=0.5):
         per_class[name] = {
             "positives": positive,
             "auroc": float(roc_auc_score(labels[:, i], probabilities[:, i])) if valid else None,
-            "ap": float(average_precision_score(labels[:, i], probabilities[:, i])) if valid else None,
+            "ap": float(average_precision_score(labels[:, i], probabilities[:, i])) if positive else None,
             "f1": float(f1_score(labels[:, i], predictions[:, i], zero_division=0)),
-            "undefined_reason": None if valid else "Class lacks positive or negative examples; ranking metrics unavailable",
+            "precision": float(precision_score(labels[:, i], predictions[:, i], zero_division=0)),
+            "recall": float(recall_score(labels[:, i], predictions[:, i], zero_division=0)),
+            "undefined_reason": None if valid else "AUROC requires positive and negative examples; AP requires positive examples",
         }
     # Never silently change the classes contributing to a macro metric.
     macro = {}
-    for metric in ("auroc", "ap", "f1"):
+    for metric in ("auroc", "ap", "f1", "precision", "recall"):
         values = [per_class[c][metric] for c in CLASSES]
         macro[metric] = float(np.mean(values)) if all(v is not None for v in values) else None
     return {"samples": len(labels), "per_class": per_class, "macro": macro,
