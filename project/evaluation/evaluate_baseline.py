@@ -1,4 +1,4 @@
-"""Evaluate the three best checkpoints on identical pairs and export comparison tables."""
+"""Evaluate completed models on identical pairs and export comparison tables."""
 import csv
 import io
 import json
@@ -106,10 +106,16 @@ def evaluate_model(name):
 
 
 def combine_saved_tables():
-    """Build the three-model tables from completed per-model paired evaluations."""
+    """Combine available paired evaluations; reject partially saved model tables."""
     macro, detail = [], []
     for name in MODELS:
         output = RUNS / "evaluation" / name
+        tables = [output / "macro_comparison.csv", output / "per_class_comparison.csv"]
+        if not any(path.exists() for path in tables):
+            print(f"{name}: no saved paired tables; omitted from combined results")
+            continue
+        if not all(path.is_file() for path in tables):
+            raise ValueError(f"Incomplete saved paired tables: {output}")
         for filename, destination, expected_rows in (
             ("macro_comparison.csv", macro, 5),
             ("per_class_comparison.csv", detail, 25),
@@ -119,6 +125,9 @@ def combine_saved_tables():
             if len(rows) != expected_rows or {row["model"] for row in rows} != {name}:
                 raise ValueError(f"Invalid saved paired table: {output / filename}")
             destination.extend(rows)
+    if not macro:
+        print("No saved paired evaluations to combine.")
+        return macro, detail
     output = RUNS / "evaluation"
     write_table(output / "macro_comparison.csv", macro)
     write_table(output / "per_class_comparison.csv", detail)
@@ -144,7 +153,7 @@ def main():
         averages, classes = evaluate_model(name)
         macro.extend(averages)
         detail.extend(classes)
-    if {row["model"] for row in macro} == set(MODELS):
+    if macro:
         combine_saved_tables()
 
 

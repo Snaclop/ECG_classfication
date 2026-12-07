@@ -7,7 +7,7 @@ import torch
 from torch.utils.data import Dataset
 import wfdb
 
-from common.dp_encoding import encode_dp1
+from common.dp_encoding import encode_dp1, encode_dp2
 
 ROOT = Path(__file__).resolve().parents[1]
 CLASSES = ["NORM", "MI", "STTC", "CD", "HYP"]
@@ -51,6 +51,9 @@ def model_input(waveform, representation):
         return dp1
     if representation == "waveform_dp1":
         return np.concatenate((smoothed, dp1), axis=0)
+    if representation == "waveform_dp1_dp2":
+        dp2 = encode_dp2(smoothed).astype(np.float32)
+        return np.concatenate((smoothed, dp1, dp2), axis=0)
     raise ValueError(f"Unknown input representation: {representation}")
 
 
